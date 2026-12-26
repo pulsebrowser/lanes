@@ -11,6 +11,18 @@ claude plugin update lanes@lanes
 
 Then run `/reload-plugins` in each running session, or restart it: a session keeps the hooks it loaded until then. Read the "After updating" lines of each version you skipped.
 
+## 0.8.0 (2026-12-26)
+
+Part 2 of the borrow from [Claude Code Projects](https://code.claude.com/docs/en/claude-projects): a messaging switch per project, replies that come back to the asking chat, a memory per project, tasks that belong to a project, and a notification when a thread needs you.
+
+- **Messaging switch.** `"accepts_messages": false` on a lane in `lanes.json`: the table says "messages: refused", and the conductor records the request in the inbox without sending it, then tells the owner to open the lane. Before, the brief failed only at send time.
+- **Answers come back.** New kind `--produces answer` for a fact question. The lane finishes it with `lane-inbox.mjs done <slug> <id> --answer "<one line>"` (at most 300 characters, one id; evidence defaults to `none: question answered`). `--answer` on any other kind is refused, so work answers stay in the lane. The table shows an "Answers (last 2 days)" group. The lane may also send the conductor one line, `answer <id>: <text>`.
+- **A memory file per lane.** `<lanesDir>/<slug>.memory.md`: lessons for that lane only. `lane: <slug>` names it when it exists and flags it over `laneMemory.maxChars` (new in `brain.json`, 8,000). `retire-lane.mjs` moves it with the state file.
+- **Scheduled tasks belong to a lane.** New `scripts/lane-tasks.mjs add|remove|list`: records the owner lane in `tasks` (one owner per task, refused for a retired lane). The table lists a lane's tasks; `list` with no slug also names the tasks in `scheduledTasksDir` that no lane owns; `retire-lane.mjs` names the tasks still running. It never creates, stops or deletes a task.
+- **Push when a lane waits.** The lanes skill: after a lane writes a "Waiting for <owner>" item, it sends one push notification (`PushNotification`, when the session has it) naming the lane and the action, so the owner learns it without opening the conductor.
+
+**After updating:** `/reload-plugins` in each lane. Set `"accepts_messages": false` on a lane that refuses messages. Run `lane-tasks.mjs list` and give each scheduled task an owner. Moving lane lessons out of the global memory into `<slug>.memory.md` is the owner's call; nothing moves by itself.
+
 ## 0.7.0 (2026-12-26)
 
 Borrowed from [Claude Code Projects](https://code.claude.com/docs/en/claude-projects), which groups threads by status (Ready for review, Waiting on you, ...) and gives each suggested thread a `who` and a `produces`. Lanes stay sessions with hooks: cloud threads do not run the repository's hooks, so the guards would be gone.

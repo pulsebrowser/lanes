@@ -90,7 +90,7 @@ describe('who and produces', () => {
     const bad = inbox(['add', 'ops', '--who', 'me'], 'x')
     expect(bad.status).toBe(1)
     expect(bad.stderr).toContain('--who is one of: claude, you.')
-    expect(inbox(['add', 'ops', '--produces', 'email'], 'y').stderr).toContain('--produces is one of: pr, doc, decision.')
+    expect(inbox(['add', 'ops', '--produces', 'email'], 'y').stderr).toContain('--produces is one of: pr, doc, decision, answer.')
     expect(inbox(['add', 'ops', '--who'], 'z').status).toBe(1) // a flag with no value
   })
 

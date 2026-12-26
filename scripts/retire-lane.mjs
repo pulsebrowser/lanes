@@ -6,6 +6,8 @@
  *   node scripts/retire-lane.mjs <slug> --undo     # bring it back
  *
  * Its inbox (`<slug>.inbox.json`, 0.5.0) moves with the state file; pending requests in it are named.
+ * Since 0.8.0 its memory file (`<slug>.memory.md`) moves too, and the scheduled tasks it owns (`tasks`, lane-tasks.mjs)
+ * are named: this script never stops a task, so stop each one in the app or move it to a live lane.
  *
  * Retiring: lanes.json marks the entry `"retired": "<YYYY-MM-DD>"` and clears its `sessionId` (the entry stays, so the
  * history and the keywords are kept and the step can be undone), and the state file moves to `<lanesDir>/retired/`.
@@ -71,16 +73,18 @@ function move(file, what) {
 // The inbox moves under ITS lock: an add that holds the lock (and already saw the lane not retired) finishes first,
 // and any add after it re-reads lanes.json under the same lock and refuses.
 const inboxMove = withLock(inboxPath(dir, slug), () => move(`${slug}.inbox.json`, 'inbox'), { tries: 200 })
-const moved = [move(`${slug}.md`, 'state file'), inboxMove.lockError ? `the inbox was locked: move ${slug}.inbox.json by hand` : inboxMove]
+const moved = [move(`${slug}.md`, 'state file'), move(`${slug}.memory.md`, 'memory file'), inboxMove.lockError ? `the inbox was locked: move ${slug}.inbox.json by hand` : inboxMove]
   .filter(Boolean).join('; ')
 try { rmSync(path.join(dir, `${slug}.seen.json`), { force: true }) } catch { /* only a cache of notes shown */ }
 const pendingLeft = undo ? 0 : pendingItems(path.join(dir, 'retired', `${slug}.inbox.json`)).length
 
 const name = result.lane.name || slug
+const tasks = undo ? [] : (Array.isArray(result.lane.tasks) ? result.lane.tasks.filter((t) => typeof t === 'string') : [])
 process.stdout.write(undo
   ? `The "${name}" lane is back: ${moved}. Start its session with "lane: ${slug}" as the first message of a new session.\n`
   : [
       `The "${name}" lane is retired (${result.today}): ${moved}.`,
+      ...(tasks.length ? [`It owns ${tasks.length} scheduled task(s), still running: ${tasks.join(', ')}. Stop each in the app, or move it with lane-tasks.mjs (remove ${slug} <task>, then add <other-lane> <task>).`] : []),
       ...(pendingLeft ? [`Its inbox had ${pendingLeft} pending request(s): route them to another lane, or tell the owner.`] : []),
       result.session
         ? `Its session (${result.session}) is not archived by this script: archive it in the app when you no longer need its history.`

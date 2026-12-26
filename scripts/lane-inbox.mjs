@@ -4,10 +4,11 @@
  * when it first answered and when it is done. Since 0.6.0 each item also records how it was routed, for
  * scripts/lane-report.mjs.
  *
- *   node scripts/lane-inbox.mjs add <slug> [--from <session id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision]
+ *   node scripts/lane-inbox.mjs add <slug> [--from <session id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision|answer]
  *   node scripts/lane-inbox.mjs list <slug> [--all]
  *   node scripts/lane-inbox.mjs answered <slug> <id>          # the lane's first answer to the owner
  *   node scripts/lane-inbox.mjs done <slug> <id> [<id> ...] --evidence "<text>"
+ *   node scripts/lane-inbox.mjs done <slug> <id> --answer "<one line>"   # produces: answer (0.8.0)
  *   node scripts/lane-inbox.mjs reroute <slug> <id> <to-slug>  # the conductor: wrong lane, move it
  *   node scripts/lane-inbox.mjs redone <slug> <id>             # the owner said the work must be done again
  *
@@ -20,6 +21,10 @@
  * means the owner must act (a choice, a sign-in, a merge): the conductor's table lists it with what waits for the owner.
  * `produces: pr` means the work ends in a pull request: `done` then refuses evidence with no PR link
  * (https://.../pull/<n>, .../merge_requests/<n>, or owner/repo#<n>), except "none: <why>" for work dropped before a PR.
+ * `produces: answer` (0.8.0, Projects brings a reply back to the chat that asked): a fact question ("which day does X
+ * ship?"). The lane finishes it with `done <slug> <id> --answer "<one line>"`; the line is kept on the item and the
+ * conductor's table shows it under "Answers" for two days. Only `produces: answer` items take `--answer`: work answers
+ * stay in the lane. With no --evidence, the evidence is "none: question answered".
  * Env: LANE_REGISTRY (tests: path of lanes.json), CLAUDE_PROJECT_DIR (the project).
  */
 import { readFileSync, existsSync } from 'node:fs'
@@ -33,7 +38,8 @@ const MAX_EVIDENCE = 500
 const DAY = 24 * 60 * 60 * 1000
 const COMMANDS = ['add', 'list', 'answered', 'done', 'reroute', 'redone']
 const WHO = ['claude', 'you']
-const PRODUCES = ['pr', 'doc', 'decision']
+const PRODUCES = ['pr', 'doc', 'decision', 'answer']
+const MAX_ANSWER = 300
 // A link to one pull request: a GitHub or Gitea /pull/<n>, a GitLab /merge_requests/<n>, or owner/repo#<n>.
 const PR_LINK = /(https?:\/\/\S+\/(pull|pulls|merge_requests)\/\d+)|(\b[\w.-]+\/[\w.-]+#\d+\b)/
 const MAX_HOPS = 4 // a request moved through four lanes goes to the owner, not to a fifth lane
@@ -42,8 +48,8 @@ const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 
 const fail = (msg) => { process.stderr.write(msg + '\n', () => process.exit(1)); return new Promise(() => {}) }
 
 if (!COMMANDS.includes(cmd) || !isSafeSlug(slug)) {
-  await fail('Usage: lane-inbox.mjs add <slug> [--from <id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision] | list <slug> [--all] | ' +
-    'answered <slug> <id> | done <slug> <id>... --evidence "<text>" | reroute <slug> <id> <to-slug> | redone <slug> <id>')
+  await fail('Usage: lane-inbox.mjs add <slug> [--from <id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision|answer] | list <slug> [--all] | ' +
+    'answered <slug> <id> | done <slug> <id>... --evidence "<text>" | done <slug> <id> --answer "<line>" | reroute <slug> <id> <to-slug> | redone <slug> <id>')
 }
 const config = loadBrainConfig()
 const registry = process.env.LANE_REGISTRY || path.join(config.lanesDir, 'lanes.json')
@@ -149,6 +155,7 @@ if (cmd === 'add') {
       i.status === 'rerouted' && isSafeSlug(i.reroutedTo) ? `moved to ${i.reroutedTo}` : '',
       Number(i.redone) > 0 ? `redone ${Number(i.redone)}x` : '',
       i.status === 'done' && i.evidence ? `evidence: ${oneLine(i.evidence, 120)}` : '',
+      i.status === 'done' && i.answer ? `answer: ${oneLine(i.answer, MAX_ANSWER)}` : '',
     ].filter(Boolean).join(', ')
     process.stdout.write(`## ${i.id} (${oneLine(i.status, 10)}, ${oneLine(i.at, 16, '').replace('T', ' ')} UTC${i.from ? `, from ${oneLine(i.from, 80)}` : ''}${extra ? `, ${extra}` : ''})\n${quoted}\n\n`)
   }
@@ -159,15 +166,24 @@ if (cmd === 'add') {
 } else if (cmd === 'done') {
   // `--evidence <text>` or `--evidence=<text>`; a word after any `--evidence` is never an id.
   const values = []
+  const answers = []
   const ids = []
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (a === '--evidence') { values.push(rest[i + 1] ?? ''); i++ } else if (a.startsWith('--evidence=')) values.push(a.slice(11))
+    else if (a === '--answer') { answers.push(rest[i + 1] ?? ''); i++ } else if (a.startsWith('--answer=')) answers.push(a.slice(9))
     else if (!a.startsWith('--')) ids.push(a)
   }
   if (!ids.length) await fail('Name the id(s) to mark done.')
   if (values.length > 1) await fail('Give --evidence once.')
-  const evidence = String(values[0] ?? '').replace(/\s+/g, ' ').trim()
+  if (answers.length > 1) await fail('Give --answer once.')
+  const answer = answers.length ? String(answers[0]).replace(/\s+/g, ' ').trim() : null
+  if (answer !== null) {
+    if (!answer) await fail('--answer needs the answer, on one line.')
+    if (ids.length > 1) await fail('--answer finishes one request: name one id.')
+    if ([...answer].length > MAX_ANSWER) await fail(`The answer is over ${MAX_ANSWER} characters: an answer is one line; work answers stay in the lane.`)
+  }
+  const evidence = String(values[0] ?? (answer !== null ? 'none: question answered' : '')).replace(/\s+/g, ' ').trim()
   if (!evidence) {
     await fail('Say what shows it is done: --evidence "<test output, a screenshot path, a log>", ' +
       'or --evidence "none: <why>" when nothing was run (a question answered, a decision written down).')
@@ -180,6 +196,12 @@ if (cmd === 'add') {
     // Work that ends in a PR is done with its PR link: checked for every id before anything is written.
     const linked = PR_LINK.test(evidence) || isNoneEvidence(evidence)
     const noLink = linked ? [] : raw.filter((i) => usable(i) && ids.includes(i.id) && isOpen(i) && i.produces === 'pr').map((i) => i.id)
+    if (answer !== null) {
+      const notAnswer = raw.filter((i) => usable(i) && ids.includes(i.id) && isOpen(i) && i.produces !== 'answer').map((i) => i.id)
+      if (notAnswer.length) {
+        return { error: `${notAnswer.join(', ')} is not a question (produces: answer): answer the owner in this lane and mark it done with --evidence. Nothing was marked done.` }
+      }
+    }
     if (noLink.length) {
       return { error: `${noLink.join(', ')} ${noLink.length > 1 ? 'end' : 'ends'} in a pull request (produces: pr): put the PR link in --evidence ` +
         '(https://github.com/<owner>/<repo>/pull/<n> or <owner>/<repo>#<n>), or "none: <why>" when the work was dropped before a PR. Nothing was marked done.' }
@@ -190,6 +212,7 @@ if (cmd === 'add') {
       i.status = 'done'
       i.doneAt = nowIso()
       i.evidence = evidence
+      if (answer !== null) i.answer = answer
       // No `answered` before `done`: the answer time is the done time, and the report says so.
       if (!i.answeredAt) { i.answeredAt = i.doneAt; i.answeredWithDone = true }
       found.push(i.id)

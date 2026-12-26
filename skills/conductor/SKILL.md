@@ -32,7 +32,8 @@ When the owner asks what waits for them ("what do you need from me?"), answer fr
    ```
    node "${CLAUDE_PLUGIN_ROOT}/scripts/lane-inbox.mjs" add <slug> --from <this session's id> --file <that file> --who <claude|you> --produces <pr|doc|decision>
    ```
-   Set both on every request. `--who you` when the owner must act before the lane can finish (a choice, a sign-in, an account step); the table then lists it with what waits for the owner. Otherwise `--who claude`. `--produces pr` when the work ends in a code change (the lane must then name the PR link in `done`), `doc` for a written result, `decision` for an answer or a choice.
+   Set both on every request. `--who you` when the owner must act before the lane can finish (a choice, a sign-in, an account step); the table then lists it with what waits for the owner. Otherwise `--who claude`. `--produces pr` when the work ends in a code change (the lane must then name the PR link in `done`), `doc` for a written result, `decision` for a choice, `answer` for a fact question with a one-line answer ("which day does X ship?"); the answer comes back to the table's "Answers" group.
+   **A lane whose table block says `messages: refused`**: record the request as above, do NOT send it, and tell the owner: `Recorded for <lane name>; it takes no messages: open [<title>](#<session id>) and it will see the request.`
    Never paste the brief into the command line or a heredoc: it holds the owner's words, and a shell would run a line of them. The command prints the request's id (a retried add prints the same id, not a second request). Then send the brief to the lane's session with `SendMessage`. Address it the way your messaging tool accepts: in the Claude desktop app, the lane's `local_...` session id from the table; elsewhere, the name `ListAgents` shows for that session (name lane sessions after their lane). The lane knows nothing of this conversation, so the brief holds:
    - `From the conductor, for <owner>.` on its first line;
    - the owner's words, quoted exactly;
@@ -46,6 +47,7 @@ When the owner asks what waits for them ("what do you need from me?"), answer fr
 7. **Route, do not relay.** Do not rewrite a lane's answer for the owner: each summary of a summary loses detail (Anthropic calls this the telephone game), and the owner reads the full answer in the lane. A lane writes to you only when routing changes:
    - `not my lane`: move the request with `node "${CLAUDE_PLUGIN_ROOT}/scripts/lane-inbox.mjs" reroute <from-slug> <id> <to-slug>` (decide the new lane as in step 1, or ask the owner), send the same brief to the new lane with the inbox id the command prints (a request moved back to a lane it already left gets a new id), and tell the owner in one line, with the new link. After four lanes, the command refuses: ask the owner where it belongs. A pending request of a retired lane is moved the same way. This moves the owner's request; it is not forwarding the lane's message.
    - `blocked on <lane>`, or `needs <owner>'s word`: tell the owner in one line, with the link (see the two sections below).
+   - `answer <id>: <text>` (a `produces: answer` request): give the owner the line as it is, with the lane's link. This is the one lane message you pass on, and only for a fact question.
    - Anything else: no answer is needed.
    Relay a lane's answer only when the owner asks ("what did Ops say?"): then quote its words with the link; do not shorten or re-check them.
 
