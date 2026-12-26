@@ -13,6 +13,8 @@ process.env.BRAIN_CONFIG = path.join(ROOT, 'tests', 'fixtures', 'brain.json')
 process.env.GUARD_LOG = path.join(mkdtempSync(path.join(os.tmpdir(), 'lanes-guard-log-')), 'guard-log.jsonl')
 delete process.env.CLAUDE_CODE_HOST_SESSION_ID
 delete process.env.LANE_REGISTRY
+// The conductor's table never calls GitHub in a test; a test that wants PRs passes its own LANES_OPEN_PRS file.
+process.env.LANES_OPEN_PRS = 'off'
 
 /** The two matchers the tests use, in the shape they were first written in (vitest). */
 export const expect = (value) => ({

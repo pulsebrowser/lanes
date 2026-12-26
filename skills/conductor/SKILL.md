@@ -15,9 +15,9 @@ Run this first, and again whenever a lane may have changed:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/conductor-lanes.mjs"
 ```
 
-It prints each lane: what it does (`description`), its session id, its keywords, the first lines of its "Now" section, what waits for the owner there, its due follow-ups and its pending inbox requests, with the totals at the top. Code gives these facts; you pick the lane.
+It prints each lane: what it does (`description`), its session id, its keywords, the first lines of its "Now" section, what waits for the owner there, its due follow-ups and its pending inbox requests, with the totals at the top. Above the lanes, "Ready for review" lists the project's open pull requests, each under its lane. Code gives these facts; you pick the lane.
 
-When the owner asks what waits for them ("what do you need from me?"), answer from that table: each "waiting for" item with its lane and link, then the due follow-ups. Do not ask the lanes.
+When the owner asks what waits for them ("what do you need from me?"), answer from that table: the "Ready for review" pull requests (a merge needs the owner's word in the lane), each "waiting for" item with its lane and link, then the due follow-ups. Do not ask the lanes.
 
 ## For each request
 
@@ -30,8 +30,9 @@ When the owner asks what waits for them ("what do you need from me?"), answer fr
 4. **Work that belongs to no lane** (a one-off): say so and suggest a new session started with `new:`. Do not do it here unless the owner asks.
 5. **Record it, then forward a full brief.** First put the brief in the lane's inbox, so it is not lost if the send is held or the lane session was stopped, cleared or replaced. Write the brief with the Write tool to a new file in your scratchpad (or a temporary folder), then run:
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/lane-inbox.mjs" add <slug> --from <this session's id> --file <that file>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/lane-inbox.mjs" add <slug> --from <this session's id> --file <that file> --who <claude|you> --produces <pr|doc|decision>
    ```
+   Set both on every request. `--who you` when the owner must act before the lane can finish (a choice, a sign-in, an account step); the table then lists it with what waits for the owner. Otherwise `--who claude`. `--produces pr` when the work ends in a code change (the lane must then name the PR link in `done`), `doc` for a written result, `decision` for an answer or a choice.
    Never paste the brief into the command line or a heredoc: it holds the owner's words, and a shell would run a line of them. The command prints the request's id (a retried add prints the same id, not a second request). Then send the brief to the lane's session with `SendMessage`. Address it the way your messaging tool accepts: in the Claude desktop app, the lane's `local_...` session id from the table; elsewhere, the name `ListAgents` shows for that session (name lane sessions after their lane). The lane knows nothing of this conversation, so the brief holds:
    - `From the conductor, for <owner>.` on its first line;
    - the owner's words, quoted exactly;

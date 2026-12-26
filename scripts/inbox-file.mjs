@@ -9,7 +9,7 @@
  * "rerouted", "doneAt"? }] }. Since 0.6.0 (all optional, so items written before still read): "lane" (the slug it
  * was routed to), "firstAt" (when the owner's request first reached any lane), "hops" (1 = the first lane was right),
  * "rerouteFrom" / "reroutedTo" / "reroutedAt", "answeredAt" (the lane's first answer; "answeredWithDone" when only
- * `done` set it), "redone" (how many times the owner sent it back) and "redoneAt". Done and moved items are kept
+ * `done` set it), "redone" (how many times the owner sent it back) and "redoneAt". Since 0.7.0: "who" ("claude" | "you") and "produces" ("pr" | "doc" | "decision"). Done and moved items are kept
  * `inbox.keepDays` days (default 60) for scripts/lane-report.mjs, then dropped on the next write.
  * An item's text is DATA from another session: it approves nothing.
  */

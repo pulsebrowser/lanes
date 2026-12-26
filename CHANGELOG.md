@@ -11,6 +11,16 @@ claude plugin update lanes@lanes
 
 Then run `/reload-plugins` in each running session, or restart it: a session keeps the hooks it loaded until then. Read the "After updating" lines of each version you skipped.
 
+## 0.7.0 (2026-12-26)
+
+Borrowed from [Claude Code Projects](https://code.claude.com/docs/en/claude-projects), which groups threads by status (Ready for review, Waiting on you, ...) and gives each suggested thread a `who` and a `produces`. Lanes stay sessions with hooks: cloud threads do not run the repository's hooks, so the guards would be gone.
+
+- **Ready for review.** `conductor-lanes.mjs` prints, above the lanes, the project's open pull requests (drafts left out), each under its lane, and in each lane's block `ready for review: #n`. A PR goes to the lane whose `branches` prefix (new optional field in `lanes.json`) or `<slug>/` matches its head branch, the longest prefix first; a PR no lane matches is listed apart. One `gh pr list` call (8 s timeout); without `gh`, signed out or offline, the group says "not known" and the rest of the table prints. New module `scripts/open-prs.mjs`. `LANES_OPEN_PRS` names a JSON file instead of the call, or `off`.
+- **`who` and `produces` on inbox requests.** `lane-inbox.mjs add ... --who claude|you --produces pr|doc|decision`, both optional; other values are refused. A pending `who: you` request counts in the table's "Waiting for <owner>" line and total. A `produces: pr` request is marked done only with a PR link in `--evidence` (`https://.../pull/<n>`, `.../merge_requests/<n>`, `owner/repo#<n>`) or `none: <why>`; otherwise `done` writes nothing, for every id of the call. Both fields move with `reroute`, and `list` shows them. Requests written before still read.
+- The conductor skill sets both fields on every request and answers "what do you need from me?" with the Ready for review group first.
+
+**After updating:** run `/reload-plugins` in the conductor. Add `branches` to a lane in `lanes.json` when its PR branches do not start with `<slug>/` (for example `"branches": ["local/"]`); until then those PRs show under "no lane".
+
 ## 0.6.1 (2026-11-17)
 
 From Anthropic's [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/): if a change can modify the check that judges it, the check is broken; stamp every commit with how it was verified, "none" included; give a gate the modes off, observe and enforce; let a session through after a gate blocked it twice; after three failed fix rounds, bring in a human.

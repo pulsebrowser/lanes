@@ -8,16 +8,21 @@
  * Since 0.5.0 it also prints, per lane, what waits for the owner (the "Waiting for" section), the follow-ups that are
  * due, and the requests still pending in the lane's inbox, with a count of all of them at the top.
  *
+ * Since 0.7.0 it also prints a "Ready for review" group: the open, non-draft pull requests of the project, each under
+ * the lane whose branch prefix matches (scripts/open-prs.mjs), so the merges that wait for the owner are in one place.
+ * And an inbox request marked `who: you` (lane-inbox.mjs add --who you) counts as waiting for the owner.
+ *
  * The conductor lane itself (`"role": "conductor"` in lanes.json) is listed apart: it routes, it does not take work.
  * It fails quiet: no registry prints one line saying so, and the exit code is always 0.
  *
- * Env: LANE_REGISTRY (tests: path of lanes.json), CLAUDE_PROJECT_DIR (the project).
+ * Env: LANE_REGISTRY (tests: path of lanes.json), CLAUDE_PROJECT_DIR (the project), LANES_OPEN_PRS (see open-prs.mjs).
  */
 import { readFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import { loadBrainConfig, isSafeSlug } from './brain-config.mjs'
 import { inspectStateFile } from './state-file.mjs'
 import { inboxPath, pendingItems } from './inbox-file.mjs'
+import { openPrs, laneForBranch } from './open-prs.mjs'
 
 const NOW_LINES = 3
 // Every printed field on one line: a newline in a description or a state file cannot forge a lane block.
@@ -58,12 +63,22 @@ function main() {
   const lines = [`# Lanes (${work.length}), from ${registry}`, '']
   const counts = { waiting: 0, due: 0, inbox: 0, waitLanes: new Set() }
   const body = []
+  const gh = openPrs(process.env.CLAUDE_PROJECT_DIR)
+  const prsByLane = new Map()
+  const unmatched = []
+  for (const p of gh.prs || []) {
+    const slug = laneForBranch(p.headRefName, work)
+    if (slug) prsByLane.set(slug, [...(prsByLane.get(slug) || []), p]); else unmatched.push(p)
+  }
+  const prLine = (p) => cut(`#${p.number} ${clean(p.title)}${p.url ? ` ${clean(p.url)}` : ''}`)
   for (const l of work) {
     let info = null
     try { info = inspectStateFile(path.join(dir, `${l.slug}.md`), config.stateFile) } catch { info = null }
     let pending = []
     try { pending = pendingItems(inboxPath(dir, l.slug)) } catch { pending = [] }
-    const waiting = (info?.waiting || []).map((t) => cut(clean(t)))
+    // A request the conductor marked `who: you` waits for the owner, like a line of the "Waiting for" section.
+    const waiting = [...(info?.waiting || []).map((t) => cut(clean(t))),
+      ...pending.filter((i) => i.who === 'you').map((i) => cut(`inbox ${clean(i.id)}: ${clean(i.text)}`))]
     const due = (info?.due || []).map((d) => cut(clean(d.text)))
     counts.waiting += waiting.length; counts.due += due.length; counts.inbox += pending.length
     if (waiting.length) counts.waitLanes.add(l.slug)
@@ -75,6 +90,8 @@ function main() {
     if (now.length) body.push(`- now: ${now.join(' | ')}`)
     if (waiting.length) body.push(`- waiting for ${owner}: ${waiting.slice(0, 5).join(' | ')}${waiting.length > 5 ? ` | ...and ${waiting.length - 5} more` : ''}`)
     if (due.length) body.push(`- due: ${due.slice(0, 5).join(' | ')}`)
+    const ready = prsByLane.get(l.slug) || []
+    if (ready.length) body.push(`- ready for review: ${ready.map((p) => `#${p.number}`).join(', ')}`)
     if (pending.length) body.push(`- inbox: ${pending.length} pending, oldest ${clean(pending[0].at).slice(0, 10)} (${pending.slice(0, 5).map((i) => clean(i.id)).join(', ')})`)
     body.push('')
   }
@@ -85,6 +102,7 @@ function main() {
       : `Nothing in any lane's "Waiting for" section.`,
     `Due follow-ups: ${counts.due}. Requests pending in lane inboxes: ${counts.inbox}.`,
     '',
+    ...reviewGroup(gh, work, prsByLane, unmatched, prLine, n),
     ...body,
   )
   const retired = (Array.isArray(data?.lanes) ? data.lanes : []).filter((l) => l?.retired).map((l) => clean(l.name || l.slug))
@@ -93,6 +111,19 @@ function main() {
     ? `Conductor: ${clean(conductor.name) || conductor.slug}, session ${clean(conductor.sessionId) || 'not claimed yet'}.`
     : 'No conductor lane in the registry (add one with "role": "conductor").')
   return lines.join('\n')
+}
+
+/** The "Ready for review" group: each lane's open PRs, then the ones no lane's branch prefix matches. */
+function reviewGroup(gh, work, prsByLane, unmatched, prLine, n) {
+  if (gh.error) return [`Ready for review: not known (${gh.error}).`, '']
+  const total = (gh.prs || []).length
+  const drafts = gh.drafts ? ` ${n(gh.drafts, 'draft')} not shown.` : ''
+  if (!total) return [`Ready for review: no open pull requests.${drafts}`, '']
+  const out = [`Ready for review: ${n(total, 'open pull request')}.${drafts}`]
+  for (const l of work) for (const p of prsByLane.get(l.slug) || []) out.push(`- ${l.slug}: ${prLine(p)}`)
+  for (const p of unmatched) out.push(`- no lane (branch ${cut(clean(p.headRefName))}): ${prLine(p)}`)
+  out.push('')
+  return out
 }
 
 let out = ''
