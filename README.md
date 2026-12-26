@@ -94,6 +94,7 @@ The hooks read one file in your project, `.claude/brain.json`. Every key is opti
 | `description` | One sentence on what the lane does. The conductor routes by it. |
 | `keywords` | Words that only this lane's work uses. The lane guard matches them. |
 | `sessionId` | The lane's session. Leave it `null`: in the desktop app, `lane: <slug>` writes it. In the terminal, set it by hand if you want the lane guard to name the session. |
+| `branches` | Optional (0.7.0): the head-branch prefixes of the lane's pull requests, for example `["local/"]`. Without it, `<slug>/`. The conductor's "Ready for review" group puts each open PR under the lane with the longest matching prefix. |
 | `role` | `"conductor"` for the conductor lane. Leave it out for a work lane. |
 | `retired` | The date the lane was retired. Set by `retire-lane.mjs`. |
 
@@ -115,6 +116,7 @@ The conductor is one more lane, with `"role": "conductor"` in `lanes.json`. You 
 - **Route, do not relay.** The conductor does not rewrite a lane's answer for you. Each summary of a summary loses detail, so you read the full answer in the lane. A lane writes to the conductor only when the routing changes ("not my lane", "blocked on another lane"). The conductor quotes a lane's answer only when you ask for it. This follows Anthropic's [When to fold subagents into your main agent loop](https://claude.com/resources/articles/building-agents-when-to-fold-subagents-into-your-main-agent-loop): a full handoff is right when the agent must talk to the user, and each extra handoff is a "telephone game".
 - **The inbox.** Before it sends a brief, the conductor writes it to the lane's inbox, `<lanesDir>/<slug>.inbox.json` (`scripts/lane-inbox.mjs`, see "Measure routing"). If the send is held, or the lane session was stopped, cleared or replaced, the request stays in the inbox. The lane guard names new requests once (on the lane's next message in the desktop app, at the next `lane: <slug>` in the terminal), and the status line shows `, inbox 2` until the lane marks them done. The same request added twice is kept once.
 - **What waits for you.** The table also lists, for each lane, its "Waiting for <owner>" items, its due follow-ups and its pending requests, with totals at the top. Ask the conductor "what do you need from me?".
+- **Ready for review (0.7.0).** At the top of the table, the project's open pull requests (drafts left out), each under its lane by branch prefix (`branches` in `lanes.json`, else `<slug>/`), and the ones no lane matches apart. So the merges that wait for you are in one list. It is one `gh pr list` call; without `gh`, or offline, the table says "not known" and prints the rest.
 - **Approvals.** In Claude Code, a message from another session cannot approve anything. A merge, a deploy or a permission prompt in a lane still needs you in that lane. The conductor tells you which lane, with a link.
 - **The lane guard.** It still checks new sessions by keyword. It never stops the conductor, and when it stops a new session it names the conductor as another way.
 - **Cost.** Each request takes two turns: the conductor's and the lane's. The inbox, the table and the follow-ups are code, with no model call. The lane guard adds a note to a lane's context only when something is new.
@@ -126,9 +128,9 @@ Each inbox request records how it was routed. The commands that set the fields a
 
 | Command | Who runs it | What it records |
 |---|---|---|
-| `add <slug> --from <id> --file <path>` | the conductor | the lane chosen (`lane`), `hops: 1`, and the arrival time (`at`, `firstAt`) |
+| `add <slug> --from <id> --file <path> [--who claude\|you] [--produces pr\|doc\|decision]` | the conductor | the lane chosen (`lane`), `hops: 1`, and the arrival time (`at`, `firstAt`). Optional (0.7.0): `who` (`you` = the owner must act; the table lists it with what waits for the owner) and `produces` (what the work ends in). |
 | `answered <slug> <id>` | the lane | the time of its first answer to the owner (`answeredAt`) |
-| `done <slug> <id> --evidence "<text>"` | the lane | the time it was finished (`doneAt`) and what shows it works (`evidence`): test output, a screenshot path, a log, or `none: <why>`. With no evidence, or `none` with no reason, it refuses. Without an `answered` first, the answer time is set to the done time and marked as a guess. |
+| `done <slug> <id> --evidence "<text>"` | the lane | the time it was finished (`doneAt`) and what shows it works (`evidence`): test output, a screenshot path, a log, or `none: <why>`. With no evidence, or `none` with no reason, it refuses. For a request with `produces: pr`, the evidence must hold the PR link (`https://.../pull/<n>`, `.../merge_requests/<n>` or `owner/repo#<n>`), or `none: <why>` when the work was dropped before a PR. Without an `answered` first, the answer time is set to the done time and marked as a guess. |
 | `reroute <slug> <id> <to-slug>` | the conductor | the request moved to another lane: the old lane keeps a closed copy (`rerouted`), and the new lane gets `hops + 1` and the first arrival time. A request moved back to a lane it left gets the id `<id>.h<hops>` there. After four lanes the command refuses: the owner decides. It also moves a pending request out of a retired lane. |
 | `redone <slug> <id>` | the lane | the owner sent it back: the request opens again, and `redone` counts how many times |
 | `list <slug> [--all]` | anyone | the pending requests, or all of them |

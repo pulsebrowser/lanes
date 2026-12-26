@@ -4,7 +4,7 @@
  * when it first answered and when it is done. Since 0.6.0 each item also records how it was routed, for
  * scripts/lane-report.mjs.
  *
- *   node scripts/lane-inbox.mjs add <slug> [--from <session id>] [--id <id>] [--file <path>]   # text on stdin, or --file
+ *   node scripts/lane-inbox.mjs add <slug> [--from <session id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision]
  *   node scripts/lane-inbox.mjs list <slug> [--all]
  *   node scripts/lane-inbox.mjs answered <slug> <id>          # the lane's first answer to the owner
  *   node scripts/lane-inbox.mjs done <slug> <id> [<id> ...] --evidence "<text>"
@@ -16,25 +16,33 @@
  * `done` needs a short line of evidence (0.6.1): what shows the work is right, as test output, a screenshot path or
  * a log, or "none: <why>". "Verification means running the change": the line says what was run, and the report counts
  * the requests finished with none.
+ * `--who` and `--produces` (0.7.0, borrowed from the suggested threads of Claude Code Projects) are optional. `who: you`
+ * means the owner must act (a choice, a sign-in, a merge): the conductor's table lists it with what waits for the owner.
+ * `produces: pr` means the work ends in a pull request: `done` then refuses evidence with no PR link
+ * (https://.../pull/<n>, .../merge_requests/<n>, or owner/repo#<n>), except "none: <why>" for work dropped before a PR.
  * Env: LANE_REGISTRY (tests: path of lanes.json), CLAUDE_PROJECT_DIR (the project).
  */
 import { readFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import { loadBrainConfig, isSafeSlug } from './brain-config.mjs'
 import { withLock, writeWhole } from './lock.mjs'
-import { inboxPath, readInbox, readInboxStrict, oneLine, SAFE_ID, usable, isOpen, noneWithoutReason } from './inbox-file.mjs'
+import { inboxPath, readInbox, readInboxStrict, oneLine, SAFE_ID, usable, isOpen, noneWithoutReason, isNoneEvidence } from './inbox-file.mjs'
 
 const MAX_TEXT = 20000
 const MAX_EVIDENCE = 500
 const DAY = 24 * 60 * 60 * 1000
 const COMMANDS = ['add', 'list', 'answered', 'done', 'reroute', 'redone']
+const WHO = ['claude', 'you']
+const PRODUCES = ['pr', 'doc', 'decision']
+// A link to one pull request: a GitHub or Gitea /pull/<n>, a GitLab /merge_requests/<n>, or owner/repo#<n>.
+const PR_LINK = /(https?:\/\/\S+\/(pull|pulls|merge_requests)\/\d+)|(\b[\w.-]+\/[\w.-]+#\d+\b)/
 const MAX_HOPS = 4 // a request moved through four lanes goes to the owner, not to a fifth lane
 const [cmd, slug, ...rest] = process.argv.slice(2)
 const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined }
 const fail = (msg) => { process.stderr.write(msg + '\n', () => process.exit(1)); return new Promise(() => {}) }
 
 if (!COMMANDS.includes(cmd) || !isSafeSlug(slug)) {
-  await fail('Usage: lane-inbox.mjs add <slug> [--from <id>] [--id <id>] [--file <path>] | list <slug> [--all] | ' +
+  await fail('Usage: lane-inbox.mjs add <slug> [--from <id>] [--id <id>] [--file <path>] [--who claude|you] [--produces pr|doc|decision] | list <slug> [--all] | ' +
     'answered <slug> <id> | done <slug> <id>... --evidence "<text>" | reroute <slug> <id> <to-slug> | redone <slug> <id>')
 }
 const config = loadBrainConfig()
@@ -105,6 +113,10 @@ if (cmd === 'add') {
   text = text.replace(/\s+$/, '')
   if (!text.trim()) await fail('No request text: pass it on stdin or with --file <path>.')
   if ([...text].length > MAX_TEXT) await fail(`The request is over ${MAX_TEXT} characters: put the long part in a file and name the file in the request.`)
+  const who = flag('--who')
+  const produces = flag('--produces')
+  if (rest.includes('--who') && !WHO.includes(who)) await fail(`--who is one of: ${WHO.join(', ')}.`)
+  if (rest.includes('--produces') && !PRODUCES.includes(produces)) await fail(`--produces is one of: ${PRODUCES.join(', ')}.`)
   const wantId = flag('--id')
   if (wantId !== undefined && !SAFE_ID.test(wantId)) await fail('An id is 1 to 64 letters, digits, dots, dashes or underscores.')
   const r = change(file, (items, raw) => {
@@ -117,7 +129,8 @@ if (cmd === 'add') {
     }
     const id = wantId || newId()
     const at = nowIso()
-    raw.push({ id, at, firstAt: at, from: oneLine(flag('--from') || '', 80), text, status: 'pending', lane: slug, hops: 1 })
+    raw.push({ id, at, firstAt: at, from: oneLine(flag('--from') || '', 80), text, status: 'pending', lane: slug, hops: 1,
+      ...(who ? { who } : {}), ...(produces ? { produces } : {}) })
     return { id, again: false }
   })
   if (r.error) await fail(r.error)
@@ -130,6 +143,8 @@ if (cmd === 'add') {
     // The text is quoted line by line ("> "), so a line in it can never read as another request's header.
     const quoted = i.text.split('\n').map((l) => `> ${l}`).join('\n')
     const extra = [
+      WHO.includes(i.who) ? `who: ${i.who}` : '',
+      PRODUCES.includes(i.produces) ? `produces: ${i.produces}` : '',
       i.hops > 1 ? `hop ${Number(i.hops)}` : '',
       i.status === 'rerouted' && isSafeSlug(i.reroutedTo) ? `moved to ${i.reroutedTo}` : '',
       Number(i.redone) > 0 ? `redone ${Number(i.redone)}x` : '',
@@ -162,6 +177,13 @@ if (cmd === 'add') {
   }
   if ([...evidence].length > MAX_EVIDENCE) await fail(`The evidence is over ${MAX_EVIDENCE} characters: name a file or a log path instead.`)
   const r = change(file, (_items, raw) => {
+    // Work that ends in a PR is done with its PR link: checked for every id before anything is written.
+    const linked = PR_LINK.test(evidence) || isNoneEvidence(evidence)
+    const noLink = linked ? [] : raw.filter((i) => usable(i) && ids.includes(i.id) && isOpen(i) && i.produces === 'pr').map((i) => i.id)
+    if (noLink.length) {
+      return { error: `${noLink.join(', ')} ${noLink.length > 1 ? 'end' : 'ends'} in a pull request (produces: pr): put the PR link in --evidence ` +
+        '(https://github.com/<owner>/<repo>/pull/<n> or <owner>/<repo>#<n>), or "none: <why>" when the work was dropped before a PR. Nothing was marked done.' }
+    }
     const found = []
     for (const i of raw) {
       if (!usable(i) || !ids.includes(i.id) || !isOpen(i)) continue
@@ -215,6 +237,7 @@ if (cmd === 'add') {
     raw.push({
       id: newId, at: nowIso(), firstAt: claimed.firstAt || claimed.at, from: claimed.from || '', text: claimed.text,
       status: 'pending', lane: to, hops, rerouteFrom: slug,
+      ...(WHO.includes(claimed.who) ? { who: claimed.who } : {}), ...(PRODUCES.includes(claimed.produces) ? { produces: claimed.produces } : {}),
     })
     return { newId }
   }) } catch (e) { added = { error: `Could not write the ${to} inbox (${e?.message || e}).` } }
