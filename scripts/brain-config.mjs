@@ -11,6 +11,8 @@
  *   stateFile         { maxChars, maxBulletChars, doneDays }: a lane state file over maxChars (12000, about 3000
  *                     tokens) is flagged, bullets over maxBulletChars (300) are counted, and "Done" items older than
  *                     doneDays (7) are named for deletion, on each `lane: <slug>` (state-file.mjs).
+ *   laneMemory        { maxChars }: a lane's own memory file `<slug>.memory.md` over maxChars (8000) is flagged on
+ *                     `lane: <slug>` (0.8.0).
  *   inbox             { keepDays }: done and moved inbox requests are kept this many days (60) for lane-report.mjs.
  *   secondReader      { coveredFiles, verifyCommand, skill }: the JSON map of area -> covered paths (relative to
  *                     the project), the command that checks an area, and the skill a fresh reader follows.
@@ -35,6 +37,7 @@ const DEFAULTS = {
   lanesDir: null, // default: ~/.claude/lanes/<project folder name>
   scheduledTasksDir: '~/.claude/scheduled-tasks',
   stateFile: { maxChars: 12000, maxBulletChars: 300, doneDays: 7 },
+  laneMemory: { maxChars: 8000 },
   inbox: { keepDays: 60 },
   guards: { lane: 'enforce', lanePr: 'enforce', mainPush: 'enforce', secondReader: 'enforce', verified: 'observe', letThroughAfter: 2, log: null },
   verified: { kinds: ['tests', 'app', 'tla', 'second-reader', 'none'] },
@@ -74,6 +77,7 @@ export function loadBrainConfig() {
   }
   if (!isObject(file)) file = {}
   const stateFile = isObject(file.stateFile) ? file.stateFile : {}
+  const laneMemory = isObject(file.laneMemory) ? file.laneMemory : {}
   const inbox = isObject(file.inbox) ? file.inbox : {}
   const secondReader = isObject(file.secondReader) ? file.secondReader : {}
   const guards = isObject(file.guards) ? file.guards : {}
@@ -82,6 +86,7 @@ export function loadBrainConfig() {
     owner: str(file.owner, DEFAULTS.owner),
     protectedBranch: str(file.protectedBranch, DEFAULTS.protectedBranch),
     stateFile: { ...DEFAULTS.stateFile, ...stateFile },
+    laneMemory: { ...DEFAULTS.laneMemory, ...laneMemory },
     inbox: { ...DEFAULTS.inbox, ...inbox },
     guards: guardSettings(guards),
     verified: { kinds: kindsFrom(verified) },

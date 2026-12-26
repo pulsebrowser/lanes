@@ -179,6 +179,22 @@ function trimNote(file) {
 }
 
 /**
+ * The lane's own memory (0.8.0, borrowed from Claude Code Projects, where each project has its own MEMORY.md):
+ * `<slug>.memory.md` beside the state file holds the lessons that outlive the current work but matter to this lane
+ * only (a release trap, a vendor's quirk). The state file holds what is in progress; the global memory holds rules
+ * for every session. Named on `lane: <slug>` only when the file exists, with a note when it is over its cap.
+ */
+function memoryNote(dir, lane) {
+  const file = path.join(dir, `${lane.slug}.memory.md`)
+  let chars = 0
+  try { if (!existsSync(file)) return ''; chars = [...readFileSync(file, 'utf8')].length } catch { return '' }
+  const cap = Number(CONFIG.laneMemory?.maxChars) > 0 ? Number(CONFIG.laneMemory.maxChars) : 8000
+  return `Then read the lane's memory file ${file}: lessons for this lane only. Add a lesson there when it will outlive ` +
+    'the current work and matters to no other lane; a rule for every session goes to CLAUDE.md or the global memory.\n' +
+    (chars > cap ? `The memory file is ${chars.toLocaleString('en-US')} characters, over its cap of ${cap.toLocaleString('en-US')}: merge or delete lessons the code no longer needs.\n` : '')
+}
+
+/**
  * What waits for a lane (0.5.0): the requests in its inbox and its due follow-ups. On a lane's own messages, only
  * items it was not shown before are named (`<slug>.seen.json` holds the keys shown), so the note costs context only
  * when something is new. On `lane: <slug>` (after a clear) everything is named again. Fails quiet.
@@ -264,6 +280,7 @@ function main() {
         `This session is the "${lane.name}" lane. Before anything else, read its state file ${file}, ` +
           'then CLAUDE.md rules that apply. Keep that file current at the end of each piece of work.\n' +
           trimNote(file) +
+          memoryNote(dir, lane) +
           waitingNote(lane, dir, { all: true }) +
           (claimed ? `lanes.json now names this session (${me}) as the ${lane.name} lane; it named ${claimed} before.\n` : '') +
           (me

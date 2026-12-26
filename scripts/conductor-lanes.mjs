@@ -12,6 +12,10 @@
  * the lane whose branch prefix matches (scripts/open-prs.mjs), so the merges that wait for the owner are in one place.
  * And an inbox request marked `who: you` (lane-inbox.mjs add --who you) counts as waiting for the owner.
  *
+ * Since 0.8.0 (also from Projects): a lane with `"accepts_messages": false` says so, and the conductor records the
+ * request without sending it; a lane's `tasks` (scripts/lane-tasks.mjs) are listed under it; and an "Answers" group
+ * shows the one-line answers to fact questions (`produces: answer`) finished in the last two days.
+ *
  * The conductor lane itself (`"role": "conductor"` in lanes.json) is listed apart: it routes, it does not take work.
  * It fails quiet: no registry prints one line saying so, and the exit code is always 0.
  *
@@ -21,10 +25,12 @@ import { readFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import { loadBrainConfig, isSafeSlug } from './brain-config.mjs'
 import { inspectStateFile } from './state-file.mjs'
-import { inboxPath, pendingItems } from './inbox-file.mjs'
+import { inboxPath, pendingItems, readInbox } from './inbox-file.mjs'
 import { openPrs, laneForBranch } from './open-prs.mjs'
 
 const NOW_LINES = 3
+const ANSWER_DAYS = 2
+const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
 // Every printed field on one line: a newline in a description or a state file cannot forge a lane block.
 const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim()
 const cut = (t) => (t.length > 160 ? t.slice(0, 160) + '...' : t)
@@ -70,12 +76,21 @@ function main() {
     const slug = laneForBranch(p.headRefName, work)
     if (slug) prsByLane.set(slug, [...(prsByLane.get(slug) || []), p]); else unmatched.push(p)
   }
+  const answers = []
   const prLine = (p) => cut(`#${p.number} ${clean(p.title)}${p.url ? ` ${clean(p.url)}` : ''}`)
   for (const l of work) {
     let info = null
     try { info = inspectStateFile(path.join(dir, `${l.slug}.md`), config.stateFile) } catch { info = null }
     let pending = []
     try { pending = pendingItems(inboxPath(dir, l.slug)) } catch { pending = [] }
+    try {
+      const since = Date.now() - ANSWER_DAYS * 24 * 60 * 60 * 1000
+      for (const i of readInbox(inboxPath(dir, l.slug))) {
+        if (i.status === 'done' && i.produces === 'answer' && typeof i.answer === 'string' && Date.parse(i.doneAt) >= since) {
+          answers.push({ slug: l.slug, id: clean(i.id), at: clean(i.doneAt), answer: cut(clean(i.answer)) })
+        }
+      }
+    } catch { /* a broken inbox loses its answers, never the table */ }
     // A request the conductor marked `who: you` waits for the owner, like a line of the "Waiting for" section.
     const waiting = [...(info?.waiting || []).map((t) => cut(clean(t))),
       ...pending.filter((i) => i.who === 'you').map((i) => cut(`inbox ${clean(i.id)}: ${clean(i.text)}`))]
@@ -85,6 +100,7 @@ function main() {
     body.push(`## ${l.slug}: ${clean(l.name) || l.slug}`)
     body.push(`- does: ${clean(l.description) || '(no description: route by name and keywords, and ask when unsure)'}`)
     body.push(`- session: ${clean(l.sessionId) || 'no session yet (the owner must start it with "lane: ' + l.slug + '")'}`)
+    if (l.accepts_messages === false) body.push(`- messages: refused. Record the request in the inbox, do not send it, and tell ${owner} to open the lane.`)
     if (Array.isArray(l.keywords) && l.keywords.length) body.push(`- keywords: ${l.keywords.slice(0, 15).map(clean).join(', ')}`)
     const now = nowLines(path.join(dir, `${l.slug}.md`))
     if (now.length) body.push(`- now: ${now.join(' | ')}`)
@@ -92,6 +108,8 @@ function main() {
     if (due.length) body.push(`- due: ${due.slice(0, 5).join(' | ')}`)
     const ready = prsByLane.get(l.slug) || []
     if (ready.length) body.push(`- ready for review: ${ready.map((p) => `#${p.number}`).join(', ')}`)
+    const tasks = Array.isArray(l.tasks) ? l.tasks.filter((t) => typeof t === 'string' && TASK.test(t)) : []
+    if (tasks.length) body.push(`- scheduled tasks: ${tasks.join(', ')}`)
     if (pending.length) body.push(`- inbox: ${pending.length} pending, oldest ${clean(pending[0].at).slice(0, 10)} (${pending.slice(0, 5).map((i) => clean(i.id)).join(', ')})`)
     body.push('')
   }
@@ -103,6 +121,10 @@ function main() {
     `Due follow-ups: ${counts.due}. Requests pending in lane inboxes: ${counts.inbox}.`,
     '',
     ...reviewGroup(gh, work, prsByLane, unmatched, prLine, n),
+    ...(answers.length
+      ? [`Answers (last ${ANSWER_DAYS} days):`, ...answers.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10)
+          .map((a) => `- ${a.slug} ${a.id} (${a.at.slice(0, 16).replace('T', ' ')} UTC): ${a.answer}`), '']
+      : []),
     ...body,
   )
   const retired = (Array.isArray(data?.lanes) ? data.lanes : []).filter((l) => l?.retired).map((l) => clean(l.name || l.slug))
