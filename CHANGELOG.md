@@ -11,6 +11,10 @@ claude plugin update lanes@lanes
 
 Then run `/reload-plugins` in each running session, or restart it: a session keeps the hooks it loaded until then. Read the "After updating" lines of each version you skipped.
 
+## 0.8.1 (2026-12-27)
+
+- **Retiring a lane moves its memory folder.** `retire-lane.mjs` now moves `<slug>.memory/` (the detail files the `<slug>.memory.md` index links to) to `retired/` with the index, and `--undo` brings it back. Before, a retired lane left its detail files in the lanes folder.
+
 ## 0.8.0 (2026-12-26)
 
 Part 2 of the borrow from [Claude Code Projects](https://code.claude.com/docs/en/claude-projects): a messaging switch per project, replies that come back to the asking chat, a memory per project, tasks that belong to a project, and a notification when a thread needs you.
