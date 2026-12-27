@@ -108,6 +108,19 @@ describe('memory per lane', () => {
     node('retire-lane.mjs', ['ops', '--undo'])
     expect(existsSync(path.join(dir, 'ops.memory.md'))).toBe(true)
   })
+
+  it('retiring a lane moves its memory folder too, and undo brings it back', () => {
+    writeFileSync(path.join(dir, 'ops.memory.md'), '- [a lesson](ops.memory/a.md)\n')
+    mkdirSync(path.join(dir, 'ops.memory'))
+    writeFileSync(path.join(dir, 'ops.memory', 'a.md'), 'detail\n')
+    const r = node('retire-lane.mjs', ['ops'])
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('memory folder moved to')
+    expect(existsSync(path.join(dir, 'retired', 'ops.memory', 'a.md'))).toBe(true)
+    expect(existsSync(path.join(dir, 'ops.memory'))).toBe(false)
+    node('retire-lane.mjs', ['ops', '--undo'])
+    expect(existsSync(path.join(dir, 'ops.memory', 'a.md'))).toBe(true)
+  })
 })
 
 describe('scheduled tasks belong to a lane', () => {
