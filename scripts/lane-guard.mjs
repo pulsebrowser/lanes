@@ -245,6 +245,24 @@ function waitingNote(lane, dir, { all = false } = {}) {
   return out.join('\n') + '\n'
 }
 
+/**
+ * The words the person (or the starting session) wrote, without what the desktop app puts before them (0.8.2). A
+ * session started in a worktree, or by another session with background text, gets a first turn of the form
+ * `<system-reminder>You are operating in a git worktree...</system-reminder>` + `Background (from the session that
+ * started this one):\n...\n\nTask:\n<prompt>`. With `^lane:` tested on the raw text the claim was missed (the
+ * Running lane, 2026-12-31: lanes.json kept sessionId null). Only these two app forms are removed.
+ */
+const APP_BACKGROUND = 'Background (from the session that started this one):'
+function ownWords(prompt) {
+  let s = String(prompt ?? '').trimStart()
+  for (let m; (m = /^<system-reminder>[\s\S]*?<\/system-reminder>\s*/.exec(s)); ) s = s.slice(m[0].length)
+  if (s.startsWith(APP_BACKGROUND)) {
+    const at = s.indexOf('\n\nTask:\n')
+    if (at >= 0) s = s.slice(at + '\n\nTask:\n'.length).trimStart()
+  }
+  return s
+}
+
 function main() {
   let input
   try { input = JSON.parse(readFileSync(0, 'utf8')) } catch { return 0 }
@@ -256,7 +274,7 @@ function main() {
   const lanes = all.filter((l) => !l?.retired)
   const dir = path.dirname(REGISTRY)
 
-  const lead = prompt.trimStart()
+  const lead = ownWords(prompt)
   if (/^new:/i.test(lead)) return 0
   const laneCall = /^lane:\s*([^\n]+)/i.exec(lead)
   if (laneCall) {
