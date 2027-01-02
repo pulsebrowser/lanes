@@ -40,6 +40,22 @@ describe('lane claim', () => {
     expect(r.stdout).toContain('it named local_old before')
   })
 
+  it('claims the lane after the text the app puts first (worktree note, background, Task:)', () => {
+    const app = '<system-reminder>\nYou are operating in a git worktree.\nWorktree name: x\n</system-reminder>\n\n' +
+      'Background (from the session that started this one):\nThe old lane owned too much. lane: sites is not the claim.\n\n' +
+      'Task:\nlane: ops\n\nYou are the new lane.'
+    const r = run(app, 'local_new_ops')
+    expect(ids().ops).toBe('local_new_ops')
+    expect(ids().sites).toBe('local_old')
+    expect(r.stdout).toContain('This session is the "Ops" lane')
+  })
+
+  it('does not claim from lane: words inside the background or after other text', () => {
+    run('Background (from the session that started this one):\nlane: ops\n\nTask:\nfix the deploy', 'local_x')
+    run('please do this\nlane: ops', 'local_y')
+    expect(ids().ops).toBe(null)
+  })
+
   it('claims a lane that had no session', () => {
     expect(run('lane: ops', 'local_ops').stdout).toContain('it named none before')
     expect(ids().ops).toBe('local_ops')

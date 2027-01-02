@@ -11,6 +11,10 @@ claude plugin update lanes@lanes
 
 Then run `/reload-plugins` in each running session, or restart it: a session keeps the hooks it loaded until then. Read the "After updating" lines of each version you skipped.
 
+## 0.8.2 (2027-01-02)
+
+- **`lane: <slug>` works after the text the desktop app puts first.** A session started in a worktree, or by another session with background text, gets a first turn that begins with a `<system-reminder>` worktree note and a "Background (from the session that started this one):" paragraph, then `Task:` and the prompt. The guard tested `^lane:` on the whole text, so the claim was missed and lanes.json kept the old session id (the Running lane, 2026-12-31). The guard now removes only these two app forms before it reads `lane:` or `new:`. A `lane:` inside the background text still claims nothing.
+
 ## 0.8.1 (2026-12-27)
 
 - **Retiring a lane moves its memory folder.** `retire-lane.mjs` now moves `<slug>.memory/` (the detail files the `<slug>.memory.md` index links to) to `retired/` with the index, and `--undo` brings it back. Before, a retired lane left its detail files in the lanes folder.
